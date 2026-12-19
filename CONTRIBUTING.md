@@ -7,7 +7,7 @@ Thank you for your interest in contributing! This document provides guidelines a
 ### Prerequisites
 
 - Python 3.10+
-- [uv](https://docs.astral.sh/uv/) (recommended) or pip
+- [uv](https://docs.astral.sh/uv/) for the Makefile commands
 - Git
 
 ### Getting Started
@@ -60,10 +60,14 @@ make format
 
 ### Pre-commit Hooks
 
-Pre-commit hooks run automatically on commit. To run manually:
+`make install` sets up Git hooks in `.venv-hooks`. Their dependencies require
+Python 3.11+, so uv selects a separate interpreter for them. The project
+environment and tests still support Python 3.10.
+
+Run the hooks on all tracked files with the following command.
 
 ```bash
-pre-commit run --all-files
+make pre-commit
 ```
 
 ## Code Standards
