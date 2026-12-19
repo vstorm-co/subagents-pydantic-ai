@@ -4,14 +4,21 @@
 .uv: ## Check that uv is installed
 	@uv --version || echo 'Please install uv: https://docs.astral.sh/uv/getting-started/installation/'
 
+# Keep UV_PROJECT_ENVIRONMENT local to sync. Hooks call make and must use the project environment.
 .PHONY: .pre-commit
-.pre-commit: ## Check that pre-commit is installed
-	@pre-commit -V || echo 'Please install pre-commit: https://pre-commit.com/'
+.pre-commit: .uv
+	UV_PROJECT_ENVIRONMENT=.venv-hooks uv sync --frozen --only-group hooks --python '>=3.11'
+
+PRE_COMMIT = uv run --no-project --python .venv-hooks python -m pre_commit
 
 .PHONY: install
-install: .uv .pre-commit ## Install the package, dependencies, and pre-commit for local development
+install: .pre-commit ## Install the package, dependencies, and pre-commit for local development
 	uv sync --frozen --group dev --group docs
-	uv run pre-commit install --install-hooks
+	$(PRE_COMMIT) install --install-hooks
+
+.PHONY: pre-commit
+pre-commit: .pre-commit ## Run the hooks on all tracked files
+	$(PRE_COMMIT) run --all-files
 
 .PHONY: install-all-python
 install-all-python: ## Install and synchronize an interpreter for every python version

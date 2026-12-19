@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The test suite checks the full usage-limit error from the installed version
+  of Pydantic AI, including any guidance it adds. The development lockfile now
+  uses Pydantic AI 2.53.0, certifi 2026.10.19 and opentelemetry-api 1.45.2.
+- `make install` sets up pre-commit in a separate Python 3.11+ environment
+  with virtualenv 21.14.13 and filelock 4.3.0. The package still supports
+  Python 3.10 and its runtime requirements are unchanged.
+- CI and publishing use setup-uv 10.4.2, documentation builds use Python 3.15,
+  and the project board workflow uses add-to-project 2.0.1.
+
 ## [0.2.25] - 2026-10-05
 
 ### Added

@@ -874,11 +874,15 @@ class TestTaskCancellation:
 
 class TestErrorContract:
     async def test_sync_propagates_usage_limit(self) -> None:
-        """Containing an exhausted budget would let the parent keep delegating."""
+        """Propagate the exhausted budget so the parent stops delegating.
+
+        Pydantic AI can append guidance to the exception. The handle must keep
+        that text as well as the original exception.
+        """
         handle = TaskHandle(task_id="t1", subagent_name="worker", description="d")
         exhausted = UsageLimitExceeded("out of tokens")
 
-        with pytest.raises(UsageLimitExceeded):
+        with pytest.raises(UsageLimitExceeded) as raised:
             await _run_sync(
                 agent=StubAgent(error=exhausted),
                 config=_config(),
@@ -889,8 +893,9 @@ class TestErrorContract:
                 usage_limits=UsageLimits(request_limit=1),
             )
 
+        assert raised.value is exhausted
         assert handle.status == TaskStatus.FAILED
-        assert handle.error == "usage limit exceeded: out of tokens"
+        assert handle.error == f"usage limit exceeded: {exhausted}"
         assert handle.exception is exhausted
 
     async def test_async_records_usage_limit_under_the_same_marker(self) -> None:
@@ -914,7 +919,7 @@ class TestErrorContract:
 
         handle = toolset.task_manager.handles["t1"]
         assert handle.status == TaskStatus.FAILED
-        assert handle.error == "usage limit exceeded: out of tokens"
+        assert handle.error == f"usage limit exceeded: {exhausted}"
         assert handle.exception is exhausted
 
     @pytest.mark.parametrize(
