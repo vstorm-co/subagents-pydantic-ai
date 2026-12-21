@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from pydantic_ai import Agent, UsageLimits
-from pydantic_ai.capabilities import AbstractCapability, ProcessEventStream
+from pydantic_ai.capabilities import AbstractCapability, CapabilityOrdering, ProcessEventStream
 from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelHTTPError,
@@ -57,7 +57,7 @@ pytestmark = pytest.mark.asyncio
 class _ScriptedRun:
     """Stand-in for `AgentRun` driven the way `Agent.run` drives it.
 
-    `_drive_run` (non-streaming path) advances via `run.next(node)` so the
+    `_drive_run` advances via `run.next(node)` so the
     node hooks fire, exactly like `Agent.run`. We model that here instead of
     the bare `async for` protocol: a success step pre-sets `result` (the
     drive loop breaks before calling `next`), a failing step raises its
@@ -1245,3 +1245,91 @@ async def test_a_transient_error_after_a_tool_effect_does_not_repeat_it() -> Non
     assert model_calls == [1, 2, 3]
     tool_calls = [e for e in events if e.event_kind == "function_tool_call"]
     assert [e.part.tool_name for e in tool_calls] == ["effect"]
+
+
+async def test_handler_joins_the_callers_capabilities_without_changing_them() -> None:
+    """The handler's capability is added per call; the caller's own capabilities still run."""
+    caller_events: list[Any] = []
+    handler_events: list[Any] = []
+
+    async def caller_handler(_ctx: Any, stream: Any) -> None:
+        async for event in stream:
+            caller_events.append(event)
+
+    async def handler(_ctx: Any, stream: Any) -> None:
+        async for event in stream:
+            handler_events.append(event)
+
+    caller_capabilities = [ProcessEventStream(caller_handler)]
+    run_kwargs: dict[str, Any] = {"capabilities": caller_capabilities}
+    await run_with_retry(
+        Agent(TestModel()),
+        "hello",
+        run_kwargs=run_kwargs,
+        retry=RetryConfig(max_retries=3, jitter=False),
+        sleep=_no_sleep,
+        event_stream_handler=handler,
+    )
+
+    assert run_kwargs == {"capabilities": caller_capabilities}
+    assert caller_events
+    assert [e.event_kind for e in handler_events] == [e.event_kind for e in caller_events]
+
+
+class _DropDeltas(AbstractCapability[Any]):
+    """An agent capability that removes text deltas."""
+
+    async def wrap_run_event_stream(self, ctx: Any, *, stream: Any) -> Any:
+        async for event in stream:
+            if event.event_kind != "part_delta":
+                yield event
+
+
+class _OutermostDropDeltas(_DropDeltas):
+    """The same capability, declared outermost."""
+
+    def get_ordering(self) -> CapabilityOrdering:
+        return CapabilityOrdering(position="outermost")
+
+
+async def _handler_events_beside(capability: type[_DropDeltas]) -> tuple[list[str], list[str]]:
+    """What a handler sees under `agent.run()` and on the retry path, beside `capability`."""
+    direct: list[str] = []
+    retried: list[str] = []
+
+    async def collect_direct(_ctx: Any, stream: Any) -> None:
+        direct.extend([event.event_kind async for event in stream])
+
+    async def collect_retried(_ctx: Any, stream: Any) -> None:
+        retried.extend([event.event_kind async for event in stream])
+
+    await Agent(TestModel(), capabilities=[capability()]).run(
+        "hello", event_stream_handler=collect_direct
+    )
+    await run_with_retry(
+        Agent(TestModel(), capabilities=[capability()]),
+        "hello",
+        run_kwargs={},
+        retry=RetryConfig(max_retries=3, jitter=False),
+        sleep=_no_sleep,
+        event_stream_handler=collect_retried,
+    )
+    return direct, retried
+
+
+async def test_an_outermost_agent_capability_wraps_the_handler() -> None:
+    """The handler joins as an outermost capability, so an agent capability that is also
+    outermost comes first in the chain and the handler sees the stream before it."""
+    direct, retried = await _handler_events_beside(_OutermostDropDeltas)
+
+    assert "part_delta" not in direct
+    assert [kind for kind in retried if kind != "part_delta"] == direct
+    assert "part_delta" in retried
+
+
+async def test_the_handler_sees_events_after_the_agents_capabilities() -> None:
+    """The handler sees what an agent capability leaves of the stream, as under `agent.run()`."""
+    direct, retried = await _handler_events_beside(_DropDeltas)
+
+    assert "part_delta" not in direct
+    assert retried == direct

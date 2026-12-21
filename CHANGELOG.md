@@ -13,6 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   release `node.stream()` runs a node's events through the capabilities'
   `wrap_run_event_stream` itself, which the retry path now relies on.
 
+- The retry path drives a run with `AgentRun.next` and hands its events to the
+  `event_stream_handler` through an outermost `ProcessEventStream` capability,
+  so it no longer uses Pydantic AI's private run-driving API
+  (`AgentRun._advance_graph`, `AgentRun._run_node_with_hooks`,
+  `_agent_graph.build_run_context`, the run's `root_capability`). The handler
+  sees the events after the agent's capabilities, as under `agent.run()`,
+  except beside an agent capability that itself declares `'outermost'`, which
+  then wraps the handler. A caller's `capabilities` in `run_kwargs` are left
+  unchanged.
+
 ### Fixed
 
 - **A retried delegation no longer returns a truncated answer** (#123). When
