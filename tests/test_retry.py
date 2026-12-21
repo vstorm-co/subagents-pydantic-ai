@@ -1260,7 +1260,8 @@ async def test_handler_joins_the_callers_capabilities_without_changing_them() ->
         async for event in stream:
             handler_events.append(event)
 
-    caller_capabilities = [ProcessEventStream(caller_handler)]
+    caller = ProcessEventStream(caller_handler)
+    caller_capabilities = [caller]
     run_kwargs: dict[str, Any] = {"capabilities": caller_capabilities}
     await run_with_retry(
         Agent(TestModel()),
@@ -1271,7 +1272,8 @@ async def test_handler_joins_the_callers_capabilities_without_changing_them() ->
         event_stream_handler=handler,
     )
 
-    assert run_kwargs == {"capabilities": caller_capabilities}
+    assert run_kwargs == {"capabilities": [caller]}
+    assert caller_capabilities == [caller]
     assert caller_events
     assert [e.event_kind for e in handler_events] == [e.event_kind for e in caller_events]
 
