@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `pydantic-ai-slim` 2.23.0 or later is required (was 2.0.0). From that
+  release `node.stream()` runs a node's events through the capabilities'
+  `wrap_run_event_stream` itself, which the retry path now relies on.
+
+### Fixed
+
+- **The retry path shows a capability each event once** (#124). With
+  `max_retries` above 0, a capability implementing `wrap_run_event_stream` saw
+  every event of a delegated run twice, because the retry path wrapped a stream
+  `node.stream()` had already wrapped. Counters doubled and forwarders repeated
+  each delta. It now sees what it sees under `agent.run()`.
+
 ## [0.2.26] - 2026-12-19
 
 ### Changed

@@ -189,7 +189,7 @@ async def _drive_run(
     `on_node_run_error`). :meth:`Agent.run` always drives via
     `AgentRun.next` (or the streaming step) so those hooks fire. We mirror it
     exactly: when a streaming consumer is present we replicate the streaming
-    step (forwarding events through `wrap_run_event_stream`); otherwise we
+    step (`node.stream()` applies `wrap_run_event_stream`); otherwise we
     advance via `run.next(node)` — same node hooks, no streaming overhead.
 
     `cancel_check` enables cooperative (soft) cancellation: it is polled
@@ -215,19 +215,18 @@ async def _drive_run(
 
         async def _stream_and_advance(node: Any) -> Any:
             if agent.is_model_request_node(node) or agent.is_call_tools_node(node):
+                # `node.stream()` already runs the events through the capability
+                # chain's `wrap_run_event_stream`, so wrapping them again here
+                # would show every capability each event twice.
                 async with node.stream(run.ctx) as stream:
-                    run_ctx = _agent_graph.build_run_context(run.ctx)
-                    wrapped = run.ctx.deps.root_capability.wrap_run_event_stream(
-                        run_ctx, stream=stream
-                    )
                     if event_stream_handler is not None:
-                        await event_stream_handler(run_ctx, wrapped)
+                        await event_stream_handler(_agent_graph.build_run_context(run.ctx), stream)
                     # Drain whatever the handler left unconsumed so the node can
                     # finish through any stream wrappers. Matches `Agent.run`,
                     # which drains unconditionally; draining only in the
                     # no-handler case left wrappers unfinished for a handler that
                     # stops reading early.
-                    async for _ in wrapped:
+                    async for _ in stream:
                         pass
             return await run._advance_graph(node)
 

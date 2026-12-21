@@ -1157,3 +1157,38 @@ async def test_run_sync_without_a_handle_still_retries() -> None:
     )
 
     assert result == "finished"
+
+
+class _CountingWrapper(AbstractCapability[Any]):
+    """Records every event its `wrap_run_event_stream` sees."""
+
+    def __init__(self) -> None:
+        self.seen: list[str] = []
+
+    async def wrap_run_event_stream(self, ctx: Any, *, stream: Any) -> Any:
+        async for event in stream:
+            self.seen.append(event.event_kind)
+            yield event
+
+
+async def test_retry_path_wraps_each_event_once_like_agent_run() -> None:
+    """A `wrap_run_event_stream` capability sees each event once, as under `agent.run()`."""
+
+    async def drain(_ctx: Any, stream: Any) -> None:
+        async for _ in stream:
+            pass
+
+    direct = _CountingWrapper()
+    await Agent(TestModel(), capabilities=[direct]).run("hello", event_stream_handler=drain)
+
+    retried = _CountingWrapper()
+    await run_with_retry(
+        Agent(TestModel(), capabilities=[retried]),
+        "hello",
+        run_kwargs={},
+        retry=RetryConfig(max_retries=3, jitter=False),
+        sleep=_no_sleep,
+        event_stream_handler=drain,
+    )
+
+    assert retried.seen == direct.seen
