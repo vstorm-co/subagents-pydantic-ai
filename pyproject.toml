@@ -31,7 +31,7 @@ classifiers = [
 ]
 dependencies = [
     "pydantic>=2.0",
-    "pydantic-ai-slim>=2.0.0",
+    "pydantic-ai-slim>=2.23.0",
     "typing-extensions>=4.15.0",
 ]
 
@@ -144,8 +144,8 @@ reportUnknownVariableType = false
 # Tools are registered through decorators and `add_function`, so pyright cannot
 # see the reference.
 reportUnusedFunction = false
-# `retry.py` mirrors the driving loop inside `Agent.run`, which has no public
-# equivalent; the coupling is documented there and covered by a drift test.
+# `toolset.py` re-exports `_execution`'s `_run_sync` and `_run_async` under the
+# import path the test suite patches.
 reportPrivateUsage = false
 
 [tool.mypy]

@@ -26,17 +26,13 @@ When retrying is disabled (`max_retries == 0`) the legacy `agent.run()`
 call path is used unchanged (it already honours the handler), so behaviour
 only differs when retrying is opted in.
 
-## Coupling to pydantic-ai internals
+## Driving the run
 
-:func:`_drive_run` mirrors the driving loop inside :meth:`Agent.run`, which
-means it uses private names (`run._advance_graph`, `run._run_node_with_hooks`,
-`_agent_graph.build_run_context`, `run.ctx.deps.root_capability`). There is no
-public way to drive a run with a custom step while keeping event streaming, so
-the copy is deliberate — but it can drift. `tests/test_retry.py` asserts the
-observable contract the copy has to preserve (node hooks fire, the handler
-receives every event, the wrapped stream is fully drained), and
-`pyproject.toml` pins a `pydantic-ai-slim` lower bound for the names above.
-Removing the copy needs a public primitive in core, not a workaround here.
+:func:`_drive_run` drives the run node by node with `AgentRun.next`, the way
+:meth:`Agent.run` does, so the node hooks fire. The handler joins the run as an
+outermost `ProcessEventStream` capability: `next` streams a node whenever a
+capability needs its events, and an outermost one sees them after every other
+capability has shaped them, as `event_stream_handler` does under `agent.run()`.
 """
 
 from __future__ import annotations
@@ -47,8 +43,9 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-from pydantic_ai import _agent_graph
+from pydantic_ai.capabilities import CapabilityOrdering, ProcessEventStream
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
+from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.usage import RunUsage
 from pydantic_graph import End
 
@@ -160,37 +157,27 @@ def compute_backoff_delay(
     return delay
 
 
-def _wants_event_stream(run: Any) -> bool:
-    """Return `True` when a capability needs the run streamed.
+class _HandlerEvents(ProcessEventStream[Any]):
+    """Hands the run's events to a handler after every other capability has shaped them."""
 
-    Mirrors the `agent_run.ctx.deps.root_capability.has_wrap_run_event_stream`
-    check in :meth:`Agent.run`: a capability such as a UI event stream overrides
-    `wrap_run_event_stream` and must see events even without an explicit
-    `event_stream_handler`. Defensive against fakes and older pydantic-ai
-    builds that lack the capability surface (treated as "no streaming").
-    """
-    try:
-        return bool(run.ctx.deps.root_capability.has_wrap_run_event_stream)
-    except AttributeError:
-        return False
+    def get_ordering(self) -> CapabilityOrdering:
+        return CapabilityOrdering(position="outermost")
+
+
+def _is_interrupted_response(message: ModelMessage) -> bool:
+    return isinstance(message, ModelResponse) and message.state == "interrupted"
 
 
 async def _drive_run(
-    agent: Any,
     run: Any,
-    event_stream_handler: Any,
     cancel_check: Callable[[], bool] | None = None,
     inject_messages: Callable[[], Awaitable[list[str]]] | None = None,
 ) -> None:
     """Advance *run* to completion, firing the same hooks as :meth:`Agent.run`.
 
-    A bare `async for _ in run` uses `AgentRun.__anext__`, which skips the
-    node hooks (`before_node_run` / `after_node_run` / `wrap_node_run` /
-    `on_node_run_error`). :meth:`Agent.run` always drives via
-    `AgentRun.next` (or the streaming step) so those hooks fire. We mirror it
-    exactly: when a streaming consumer is present we replicate the streaming
-    step (forwarding events through `wrap_run_event_stream`); otherwise we
-    advance via `run.next(node)` — same node hooks, no streaming overhead.
+    Each node goes through `run.next(node)`, so the node hooks fire as under
+    :meth:`Agent.run`, and a node is streamed whenever a capability needs its
+    events, the handler's `_HandlerEvents` included.
 
     `cancel_check` enables cooperative (soft) cancellation: it is polled
     between graph nodes and, when it returns `True`, the loop stops by
@@ -210,29 +197,6 @@ async def _drive_run(
     `enqueue` existed and is no longer needed.
     """
 
-    _stream_step: Any = None
-    if event_stream_handler is not None or _wants_event_stream(run):
-
-        async def _stream_and_advance(node: Any) -> Any:
-            if agent.is_model_request_node(node) or agent.is_call_tools_node(node):
-                async with node.stream(run.ctx) as stream:
-                    run_ctx = _agent_graph.build_run_context(run.ctx)
-                    wrapped = run.ctx.deps.root_capability.wrap_run_event_stream(
-                        run_ctx, stream=stream
-                    )
-                    if event_stream_handler is not None:
-                        await event_stream_handler(run_ctx, wrapped)
-                    # Drain whatever the handler left unconsumed so the node can
-                    # finish through any stream wrappers. Matches `Agent.run`,
-                    # which drains unconditionally; draining only in the
-                    # no-handler case left wrappers unfinished for a handler that
-                    # stops reading early.
-                    async for _ in wrapped:
-                        pass
-            return await run._advance_graph(node)
-
-        _stream_step = _stream_and_advance
-
     node = run.next_node
     while not isinstance(node, End):
         # Cooperative cancellation: stop at a clean node boundary when a soft
@@ -246,10 +210,7 @@ async def _drive_run(
             steering = await inject_messages()
             if steering:
                 run.enqueue(*steering, priority="asap")
-        if _stream_step is not None:
-            node = await run._run_node_with_hooks(node, _stream_step)
-        else:
-            node = await run.next(node)
+        node = await run.next(node)
 
 
 async def run_with_retry(
@@ -333,6 +294,9 @@ async def run_with_retry(
     # caller's budget by `max_retries + 1`.
     caller_usage: RunUsage | None = run_kwargs.pop("usage", None)
     run_usage = caller_usage if caller_usage is not None else RunUsage()
+    if handler is not None:
+        capabilities = [*(run_kwargs.get("capabilities") or ()), _HandlerEvents(handler)]
+        run_kwargs = {**run_kwargs, "capabilities": capabilities}
     prompt = user_prompt
     attempt = 0
     while True:
@@ -341,7 +305,7 @@ async def run_with_retry(
             async with agent.iter(
                 prompt, message_history=message_history, usage=run_usage, **run_kwargs
             ) as run:
-                await _drive_run(agent, run, handler, cancel_check, inject_messages)
+                await _drive_run(run, cancel_check, inject_messages)
             return run.result
         except Exception as exc:
             if attempt >= retry.max_retries or not retry.should_retry(exc):
@@ -351,6 +315,8 @@ async def run_with_retry(
             # None only if `agent.iter()` failed before yielding.
             if run is not None:
                 accumulated = run.all_messages()
+                if accumulated and _is_interrupted_response(accumulated[-1]):
+                    accumulated = accumulated[:-1]
                 if accumulated:
                     message_history = accumulated
                     prompt = None

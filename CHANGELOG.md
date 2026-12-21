@@ -5,6 +5,38 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- `pydantic-ai-slim` 2.23.0 or later is required (was 2.0.0). From that
+  release `node.stream()` runs a node's events through the capabilities'
+  `wrap_run_event_stream` itself, which the retry path now relies on.
+
+- The retry path drives a run with `AgentRun.next` and hands its events to the
+  `event_stream_handler` through an outermost `ProcessEventStream` capability,
+  so it no longer uses Pydantic AI's private run-driving API
+  (`AgentRun._advance_graph`, `AgentRun._run_node_with_hooks`,
+  `_agent_graph.build_run_context`, the run's `root_capability`). The handler
+  sees the events after the agent's capabilities, as under `agent.run()`,
+  except beside an agent capability that itself declares `'outermost'`, which
+  then wraps the handler. A caller's `capabilities` in `run_kwargs` are left
+  unchanged.
+
+### Fixed
+
+- **A retried delegation no longer returns a truncated answer** (#123). When
+  the provider failed in the middle of a streamed response, the retry resumed
+  from a history ending in that partial response, and pydantic-ai took it as
+  the run's answer without calling the model again. The retry now drops an
+  interrupted response before resuming, so the model answers from the last
+  complete step.
+- **The retry path shows a capability each event once** (#124). With
+  `max_retries` above 0, a capability implementing `wrap_run_event_stream` saw
+  every event of a delegated run twice, because the retry path wrapped a stream
+  `node.stream()` had already wrapped. Counters doubled and forwarders repeated
+  each delta. It now sees what it sees under `agent.run()`.
+
 ## [0.2.26] - 2026-12-19
 
 ### Changed

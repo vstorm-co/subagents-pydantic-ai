@@ -10,8 +10,9 @@ parent model.
 
 Pydantic AI core owns the runtime underneath: the agent loop, normalized messages,
 tool execution, capability hooks, and `AgentRun`. When a change needs new core
-semantics, propose the core change rather than reimplementing it here. `retry.py` is
-the one place that mirrors core internals, and it says why in its module docstring.
+semantics, propose the core change rather than reimplementing it here. Nothing here
+uses a private Pydantic AI name; `agent_docs/core-boundary.md` records the one gap
+that remains in how `retry.py` orders the caller's event handler.
 
 ## Vocabulary
 

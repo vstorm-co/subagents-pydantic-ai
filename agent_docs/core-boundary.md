@@ -27,11 +27,13 @@ If a feature would be hard for any third-party toolset to implement through publ
 Pydantic AI APIs, do not work around it here. Identify the missing primitive and
 propose that change first.
 
-`retry.py` is the standing exception, and it is not a comfortable one. Driving a run
-with a custom step while keeping event streaming has no public equivalent, so
-`_drive_run` mirrors the loop inside `Agent.run` using private names. That copy has
-drifted from core once already. Its module docstring records the coupling; the fix
-is a public primitive in core, not more copying.
+`retry.py` drives a run node by node with `AgentRun.next`, as `Agent.run` does, and
+hands its events to the caller's `event_stream_handler` through an outermost
+`ProcessEventStream` capability. It uses no private Pydantic AI name. One gap
+remains: an agent capability that itself declares `'outermost'` wraps that handler,
+so the handler sees the events before that capability shapes them, where
+`agent.run()` would show them after. Closing it needs a handler parameter on
+`AgentRun.next` in core.
 
 ## Primitives worth checking before writing your own
 

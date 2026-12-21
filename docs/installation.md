@@ -22,7 +22,7 @@ pip install subagents-pydantic-ai
 The library has minimal dependencies:
 
 - `pydantic>=2.0` - Data validation
-- `pydantic-ai-slim>=0.1.0` - Core agent framework
+- `pydantic-ai-slim>=2.23.0` - Core agent framework
 
 ## Environment Setup
 

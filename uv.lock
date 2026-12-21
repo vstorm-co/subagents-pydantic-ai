@@ -1411,7 +1411,7 @@ hooks = [
 [package.metadata]
 requires-dist = [
     { name = "pydantic", specifier = ">=2.0" },
-    { name = "pydantic-ai-slim", specifier = ">=2.0.0" },
+    { name = "pydantic-ai-slim", specifier = ">=2.23.0" },
     { name = "typing-extensions", specifier = ">=4.15.0" },
 ]
 
