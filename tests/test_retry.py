@@ -21,6 +21,7 @@ from pydantic_ai.exceptions import (
     UsageLimitExceeded,
 )
 from pydantic_ai.messages import (
+    ModelMessage,
     ModelRequest,
     ModelResponse,
     TextPart,
@@ -1335,3 +1336,39 @@ async def test_the_handler_sees_events_after_the_agents_capabilities() -> None:
 
     assert "part_delta" not in direct
     assert retried == direct
+
+
+async def test_a_complete_response_stays_in_the_resumed_history() -> None:
+    """Only an interrupted response is dropped before resuming (#123).
+
+    A transient error raised by an output validator comes after the model's
+    complete response, so the retry resumes at that response and validates it
+    again without asking the model for another.
+    """
+    model_calls: list[int] = []
+    checks: list[int] = []
+
+    def respond(_messages: list[ModelMessage], _info: AgentInfo) -> ModelResponse:
+        model_calls.append(len(model_calls) + 1)
+        return ModelResponse(parts=[TextPart("done")])
+
+    agent = Agent(FunctionModel(respond))
+
+    @agent.output_validator
+    def check(output: str) -> str:
+        checks.append(len(checks) + 1)
+        if len(checks) == 1:
+            raise ModelHTTPError(503, "test", "overloaded")
+        return output
+
+    result = await run_with_retry(
+        agent,
+        "go",
+        run_kwargs={},
+        retry=RetryConfig(max_retries=2, jitter=False),
+        sleep=_no_sleep,
+    )
+
+    assert result.output == "done"
+    assert checks == [1, 2]
+    assert model_calls == [1]
