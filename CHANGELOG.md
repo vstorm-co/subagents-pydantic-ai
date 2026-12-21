@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **A retried delegation no longer returns a truncated answer** (#123). When
+  the provider failed in the middle of a streamed response, the retry resumed
+  from a history ending in that partial response, and pydantic-ai took it as
+  the run's answer without calling the model again. The retry now drops an
+  interrupted response before resuming, so the model answers from the last
+  complete step.
 - **The retry path shows a capability each event once** (#124). With
   `max_retries` above 0, a capability implementing `wrap_run_event_stream` saw
   every event of a delegated run twice, because the retry path wrapped a stream

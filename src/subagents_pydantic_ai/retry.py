@@ -49,6 +49,7 @@ from typing import Any
 
 from pydantic_ai import _agent_graph
 from pydantic_ai.exceptions import ModelAPIError, ModelHTTPError
+from pydantic_ai.messages import ModelMessage, ModelResponse
 from pydantic_ai.usage import RunUsage
 from pydantic_graph import End
 
@@ -173,6 +174,10 @@ def _wants_event_stream(run: Any) -> bool:
         return bool(run.ctx.deps.root_capability.has_wrap_run_event_stream)
     except AttributeError:
         return False
+
+
+def _is_interrupted_response(message: ModelMessage) -> bool:
+    return isinstance(message, ModelResponse) and message.state == "interrupted"
 
 
 async def _drive_run(
@@ -350,6 +355,8 @@ async def run_with_retry(
             # None only if `agent.iter()` failed before yielding.
             if run is not None:
                 accumulated = run.all_messages()
+                if accumulated and _is_interrupted_response(accumulated[-1]):
+                    accumulated = accumulated[:-1]
                 if accumulated:
                     message_history = accumulated
                     prompt = None

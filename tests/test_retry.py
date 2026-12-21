@@ -27,7 +27,7 @@ from pydantic_ai.messages import (
     ToolCallPart,
     UserPromptPart,
 )
-from pydantic_ai.models.function import AgentInfo, FunctionModel
+from pydantic_ai.models.function import AgentInfo, DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 from pydantic_ai.run import AgentRunResult
 from pydantic_ai.usage import RunUsage
@@ -1192,3 +1192,56 @@ async def test_retry_path_wraps_each_event_once_like_agent_run() -> None:
     )
 
     assert retried.seen == direct.seen
+
+
+def _effect_then_outage_agent(model_calls: list[int], effects: list[str]) -> Agent[None, str]:
+    """An agent whose model calls a tool, then fails transiently mid-response, then answers."""
+
+    async def stream(_messages: list[Any], _info: AgentInfo) -> Any:
+        model_calls.append(len(model_calls) + 1)
+        if len(model_calls) == 1:
+            yield {0: DeltaToolCall(name="effect", json_args="{}", tool_call_id="call-1")}
+        elif len(model_calls) == 2:
+            yield "partial"
+            raise ModelHTTPError(503, "test", "overloaded")
+        else:
+            yield "done"
+
+    agent = Agent(FunctionModel(stream_function=stream))
+
+    @agent.tool_plain
+    def effect() -> str:
+        effects.append("sent")
+        return "sent"
+
+    return agent
+
+
+async def test_a_transient_error_after_a_tool_effect_does_not_repeat_it() -> None:
+    """A partial response cut off by a provider error is not the answer (#123).
+
+    The retried attempt asks the model again from after the tool's result, so the
+    tool does not run twice and the answer is the model's next full response.
+    """
+    model_calls: list[int] = []
+    effects: list[str] = []
+    events: list[Any] = []
+
+    async def collect(_ctx: Any, stream: Any) -> None:
+        async for event in stream:
+            events.append(event)
+
+    result = await run_with_retry(
+        _effect_then_outage_agent(model_calls, effects),
+        "go",
+        run_kwargs={},
+        retry=RetryConfig(max_retries=2, jitter=False),
+        sleep=_no_sleep,
+        event_stream_handler=collect,
+    )
+
+    assert result.output == "done"
+    assert effects == ["sent"]
+    assert model_calls == [1, 2, 3]
+    tool_calls = [e for e in events if e.event_kind == "function_tool_call"]
+    assert [e.part.tool_name for e in tool_calls] == ["effect"]
